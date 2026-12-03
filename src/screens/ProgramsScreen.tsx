@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import {
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import type { Exercise, Program, ProgramExerciseTemplate, SplitDay } from '../types';
 import { WEEKDAY_LABELS } from '../types';
@@ -245,7 +245,7 @@ export const ProgramsScreen: React.FC = () => {
         renderItem={(
           day,
           _idx,
-          { isDragging: rowDragging, startDrag, cancelPendingDrag, shouldIgnorePress }
+          { isDragging: rowDragging, shouldIgnorePress }
         ) => {
           const isExpanded = expandedDayId === day.id;
           return (
@@ -258,8 +258,6 @@ export const ProgramsScreen: React.FC = () => {
               <View style={styles.dayHeader}>
                 <Pressable
                   style={styles.dayHeaderMain}
-                  onPressIn={startDrag}
-                  onPressOut={cancelPendingDrag}
                   onPress={() => {
                     if (!shouldIgnorePress()) setExpandedDayId(isExpanded ? null : day.id);
                   }}
@@ -387,15 +385,7 @@ export const ProgramsScreen: React.FC = () => {
                     onDelete={(tplId) => handleRemoveExercise(day.id, tplId)}
                     onDragStateChange={setIsDragging}
                     gap={10}
-                    renderItem={(
-                      tpl,
-                      _eIdx,
-                      {
-                        isDragging: exDragging,
-                        startDrag: startExDrag,
-                        cancelPendingDrag: cancelExDrag,
-                      }
-                    ) => {
+                    renderItem={(tpl, _eIdx, { isDragging: exDragging }) => {
                       const ex = exerciseMap.get(tpl.exerciseId);
                       return (
                         <View
@@ -408,11 +398,7 @@ export const ProgramsScreen: React.FC = () => {
                             },
                           ]}
                         >
-                          <Pressable
-                            style={styles.exTop}
-                            onPressIn={startExDrag}
-                            onPressOut={cancelExDrag}
-                          >
+                          <View style={styles.exTop}>
                             <Ionicons
                               name="reorder-two-outline"
                               size={16}
@@ -424,7 +410,7 @@ export const ProgramsScreen: React.FC = () => {
                             >
                               {ex?.name || 'Exercise'}
                             </Text>
-                          </Pressable>
+                          </View>
 
                           <View style={styles.exControlsRow}>
                             <View>

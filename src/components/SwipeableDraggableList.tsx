@@ -1,295 +1,223 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
-  PanResponder,
+  Easing,
   Pressable,
   StyleSheet,
   Text,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import {
+  GestureDetector,
+  useCompetingGestures,
+  usePanGesture,
+} from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../store/useAppStore';
 import { triggerLightHaptic, triggerMediumHaptic } from '../utils/haptics';
 
-interface SwipeableDraggableRowProps {
+const SWIPE_OPEN_X = -88;
+const SWIPE_AUTO_DELETE_X = -155;
+const LONG_PRESS_MS = 280;
+
+interface DragSession {
+  id: string;
+  fromIndex: number;
+  hoverIndex: number;
+  itemStride: number; // height + gap of dragged item
+}
+
+interface RowProps {
   id: string;
   index: number;
   total: number;
-  getRowHeight: (idx: number) => number;
+  dragSession: DragSession | null;
+  isSwipeOpen: boolean;
+  canSwipe: boolean;
+  canDrag: boolean;
   onMeasureHeight: (id: string, height: number) => void;
-  onSwap: (fromIndex: number, toIndex: number) => void;
+  onStartDrag: (id: string, index: number) => void;
+  onDragMove: (translationY: number) => void;
+  onEndDrag: () => void;
+  onSwipeOpenChange: (id: string | null) => void;
   onDelete: () => void;
-  onDragStateChange: (dragging: boolean) => void;
-  canSwipe?: boolean;
-  canDrag?: boolean;
   children: (controls: {
     isDragging: boolean;
-    startDrag: () => void;
-    cancelPendingDrag: () => void;
     shouldIgnorePress: () => boolean;
   }) => React.ReactNode;
 }
 
-const SWIPE_OPEN_X = -86;
-const SWIPE_AUTO_DELETE_X = -155;
-const LONG_PRESS_MS = 280;
-
-export const SwipeableDraggableRow: React.FC<SwipeableDraggableRowProps> = ({
+const NativeSwipeableDraggableRow: React.FC<RowProps> = ({
   id,
   index,
   total,
-  getRowHeight,
+  dragSession,
+  isSwipeOpen,
+  canSwipe,
+  canDrag,
   onMeasureHeight,
-  onSwap,
+  onStartDrag,
+  onDragMove,
+  onEndDrag,
+  onSwipeOpenChange,
   onDelete,
-  onDragStateChange,
-  canSwipe = true,
-  canDrag = true,
   children,
 }) => {
   const { state, theme } = useAppStore();
   const hapticsOn = state.settings.vibrateEnabled;
 
-  const [isDragging, setIsDragging] = useState(false);
-  const [swipeOpen, setSwipeOpen] = useState(false);
+  const isThisDragging = dragSession?.id === id;
+  const anyDragging = dragSession !== null;
 
   const translateX = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(0)).current;
+  const dragY = useRef(new Animated.Value(0)).current;
+  const shiftY = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(1)).current;
 
-  const indexRef = useRef(index);
-  const totalRef = useRef(total);
+  const swipeBaseXRef = useRef(0);
+  const lastGestureAtRef = useRef(0);
   const draggingRef = useRef(false);
-  const panActiveRef = useRef(false);
-  const swipeOpenRef = useRef(false);
-  const dragOriginYRef = useRef<number | null>(null);
-  const dragStepOffsetRef = useRef(0);
-  const lastDragEndedAtRef = useRef(0);
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hapticsRef = useRef(hapticsOn);
-  const canSwipeRef = useRef(canSwipe);
-  const canDragRef = useRef(canDrag);
-  const onSwapRef = useRef(onSwap);
-  const onDeleteRef = useRef(onDelete);
-  const onDragStateChangeRef = useRef(onDragStateChange);
-  const getRowHeightRef = useRef(getRowHeight);
 
+  // Sync external swipe close (when another row opens or drag starts)
   useEffect(() => {
-    indexRef.current = index;
-    totalRef.current = total;
-    hapticsRef.current = hapticsOn;
-    canSwipeRef.current = canSwipe;
-    canDragRef.current = canDrag;
-    onSwapRef.current = onSwap;
-    onDeleteRef.current = onDelete;
-    onDragStateChangeRef.current = onDragStateChange;
-    getRowHeightRef.current = getRowHeight;
-  });
-
-  useEffect(() => {
-    return () => {
-      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-    };
-  }, []);
-
-  const clearLongPressTimer = () => {
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+    if (!isSwipeOpen && swipeBaseXRef.current !== 0) {
+      swipeBaseXRef.current = 0;
+      Animated.timing(translateX, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
     }
-  };
+  }, [isSwipeOpen, translateX]);
+
+  // Animate sibling displacement smoothly during drag — zero React array mutations mid-drag!
+  useEffect(() => {
+    if (!dragSession || dragSession.id === id) {
+      shiftY.setValue(0);
+      return;
+    }
+    const { fromIndex, hoverIndex, itemStride } = dragSession;
+    let targetShift = 0;
+    if (fromIndex < hoverIndex && index > fromIndex && index <= hoverIndex) {
+      targetShift = -itemStride;
+    } else if (fromIndex > hoverIndex && index >= hoverIndex && index < fromIndex) {
+      targetShift = itemStride;
+    }
+    Animated.timing(shiftY, {
+      toValue: targetShift,
+      duration: 150,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [dragSession, id, index, shiftY]);
 
   const closeSwipe = () => {
-    swipeOpenRef.current = false;
-    setSwipeOpen(false);
-    Animated.spring(translateX, {
-      toValue: 0,
-      useNativeDriver: true,
-      bounciness: 4,
-    }).start();
-  };
-
-  const finishDrag = () => {
-    clearLongPressTimer();
-    if (!draggingRef.current) return;
-    draggingRef.current = false;
-    panActiveRef.current = false;
-    dragOriginYRef.current = null;
-    dragStepOffsetRef.current = 0;
-    lastDragEndedAtRef.current = Date.now();
-    setIsDragging(false);
-    onDragStateChangeRef.current(false);
-    Animated.parallel([
-      Animated.spring(translateY, {
-        toValue: 0,
-        useNativeDriver: true,
-        bounciness: 5,
-      }),
-      Animated.spring(scale, {
-        toValue: 1,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  };
-
-  const activateDrag = () => {
-    clearLongPressTimer();
-    if (!canDragRef.current || totalRef.current <= 1) return;
-    if (draggingRef.current) return;
-    if (swipeOpenRef.current) closeSwipe();
-    draggingRef.current = true;
-    dragOriginYRef.current = null;
-    dragStepOffsetRef.current = 0;
-    setIsDragging(true);
-    onDragStateChangeRef.current(true);
-    triggerMediumHaptic(hapticsRef.current);
-    Animated.spring(scale, {
-      toValue: 1.02,
-      useNativeDriver: true,
-    }).start();
-  };
-
-  const scheduleDrag = () => {
-    clearLongPressTimer();
-    if (!canDragRef.current || totalRef.current <= 1) return;
-    longPressTimerRef.current = setTimeout(() => {
-      activateDrag();
-    }, LONG_PRESS_MS);
-  };
-
-  const cancelPendingDrag = () => {
-    clearLongPressTimer();
-    if (draggingRef.current && !panActiveRef.current) {
-      finishDrag();
-    }
-  };
-
-  const triggerAnimatedDelete = () => {
-    clearLongPressTimer();
-    triggerMediumHaptic(hapticsRef.current);
+    swipeBaseXRef.current = 0;
+    onSwipeOpenChange(null);
     Animated.timing(translateX, {
-      toValue: -360,
+      toValue: 0,
       duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const triggerDelete = () => {
+    triggerMediumHaptic(hapticsOn);
+    onSwipeOpenChange(null);
+    Animated.timing(translateX, {
+      toValue: -380,
+      duration: 170,
+      easing: Easing.in(Easing.cubic),
       useNativeDriver: true,
     }).start(() => {
-      onDeleteRef.current();
+      onDelete();
     });
   };
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => draggingRef.current,
-        onStartShouldSetPanResponderCapture: () => draggingRef.current,
-        onMoveShouldSetPanResponderCapture: (_, g) => {
-          if (draggingRef.current) {
-            // Mark panActive BEFORE stealing responder from inner Pressable
-            // so Pressable's onPressOut won't cancel the active drag!
-            panActiveRef.current = true;
-            if (dragOriginYRef.current === null) {
-              dragOriginYRef.current = g.moveY || g.y0;
-            }
-            return true;
-          }
-          if (Math.abs(g.dx) > 10 || Math.abs(g.dy) > 10) {
-            clearLongPressTimer();
-          }
-          return false;
-        },
-        onMoveShouldSetPanResponder: (_, g) => {
-          if (draggingRef.current) return true;
-          if (!canSwipeRef.current) return false;
-          const isHorizontal = Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.35;
-          if (!isHorizontal) return false;
-          clearLongPressTimer();
-          return g.dx < -10 || (swipeOpenRef.current && g.dx > 10);
-        },
-        onPanResponderTerminationRequest: () => !draggingRef.current,
-        onPanResponderGrant: (_, g) => {
-          if (draggingRef.current) {
-            panActiveRef.current = true;
-            dragOriginYRef.current = g.moveY || g.y0;
-          }
-        },
-        onPanResponderMove: (_, g) => {
-          if (draggingRef.current) {
-            panActiveRef.current = true;
-            if (dragOriginYRef.current === null) {
-              dragOriginYRef.current = g.moveY || g.y0;
-            }
-            const deltaFromOrigin = (g.moveY - dragOriginYRef.current) - dragStepOffsetRef.current;
-            translateY.setValue(deltaFromOrigin);
+  // Native Android Long-Press → Vertical Drag gesture (runs on native UI thread!)
+  const dragGesture = usePanGesture({
+    enabled: canDrag && total > 1,
+    activateAfterLongPress: LONG_PRESS_MS,
+    disableReanimated: true,
+    runOnJS: true,
+    onActivate: () => {
+      draggingRef.current = true;
+      lastGestureAtRef.current = Date.now();
+      if (swipeBaseXRef.current !== 0) {
+        swipeBaseXRef.current = 0;
+        translateX.setValue(0);
+        onSwipeOpenChange(null);
+      }
+      dragY.setValue(0);
+      triggerMediumHaptic(hapticsOn);
+      Animated.timing(scale, {
+        toValue: 1.025,
+        duration: 130,
+        useNativeDriver: true,
+      }).start();
+      onStartDrag(id, index);
+    },
+    onUpdate: (e) => {
+      if (!draggingRef.current) return;
+      dragY.setValue(e.translationY);
+      onDragMove(e.translationY);
+    },
+    onFinalize: () => {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      lastGestureAtRef.current = Date.now();
+      dragY.setValue(0);
+      Animated.timing(scale, {
+        toValue: 1,
+        duration: 120,
+        useNativeDriver: true,
+      }).start();
+      onEndDrag();
+    },
+  });
 
-            const curIdx = indexRef.current;
-            const count = totalRef.current;
+  // Native Android Horizontal Swipe-Left to Delete (locks out vertical scroll cleanly!)
+  const swipeGesture = usePanGesture({
+    enabled: canSwipe && !anyDragging,
+    activeOffsetX: [-16, 16],
+    failOffsetY: [-14, 14],
+    disableReanimated: true,
+    runOnJS: true,
+    onActivate: () => {
+      lastGestureAtRef.current = Date.now();
+      if (!isSwipeOpen) {
+        onSwipeOpenChange(null);
+      }
+    },
+    onUpdate: (e) => {
+      const nextX = Math.max(-190, Math.min(0, swipeBaseXRef.current + e.translationX));
+      translateX.setValue(nextX);
+    },
+    onDeactivate: (e) => {
+      lastGestureAtRef.current = Date.now();
+      const finalX = swipeBaseXRef.current + e.translationX;
+      if (finalX < SWIPE_AUTO_DELETE_X || e.velocityX < -750) {
+        triggerDelete();
+      } else if (finalX < -44) {
+        swipeBaseXRef.current = SWIPE_OPEN_X;
+        onSwipeOpenChange(id);
+        Animated.timing(translateX, {
+          toValue: SWIPE_OPEN_X,
+          duration: 160,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
+      } else {
+        closeSwipe();
+      }
+    },
+  });
 
-            if (deltaFromOrigin > 0 && curIdx < count - 1) {
-              const nextH = getRowHeightRef.current(curIdx + 1);
-              if (deltaFromOrigin > nextH * 0.5) {
-                dragStepOffsetRef.current += nextH + 10;
-                onSwapRef.current(curIdx, curIdx + 1);
-                indexRef.current = curIdx + 1;
-                triggerLightHaptic(hapticsRef.current);
-                translateY.setValue(
-                  g.moveY - dragOriginYRef.current - dragStepOffsetRef.current
-                );
-              }
-            } else if (deltaFromOrigin < 0 && curIdx > 0) {
-              const prevH = getRowHeightRef.current(curIdx - 1);
-              if (deltaFromOrigin < -(prevH * 0.5)) {
-                dragStepOffsetRef.current -= prevH + 10;
-                onSwapRef.current(curIdx, curIdx - 1);
-                indexRef.current = curIdx - 1;
-                triggerLightHaptic(hapticsRef.current);
-                translateY.setValue(
-                  g.moveY - dragOriginYRef.current - dragStepOffsetRef.current
-                );
-              }
-            }
-            return;
-          }
-
-          // Horizontal swipe-left to delete
-          const base = swipeOpenRef.current ? SWIPE_OPEN_X : 0;
-          const nextX = Math.max(-200, Math.min(0, base + g.dx));
-          translateX.setValue(nextX);
-        },
-        onPanResponderRelease: (_, g) => {
-          clearLongPressTimer();
-          if (draggingRef.current) {
-            finishDrag();
-            return;
-          }
-
-          const base = swipeOpenRef.current ? SWIPE_OPEN_X : 0;
-          const finalX = base + g.dx;
-
-          if (finalX < SWIPE_AUTO_DELETE_X || g.vx < -1.1) {
-            triggerAnimatedDelete();
-          } else if (finalX < -48) {
-            swipeOpenRef.current = true;
-            setSwipeOpen(true);
-            Animated.spring(translateX, {
-              toValue: SWIPE_OPEN_X,
-              useNativeDriver: true,
-              bounciness: 4,
-            }).start();
-          } else {
-            closeSwipe();
-          }
-        },
-        onPanResponderTerminate: () => {
-          clearLongPressTimer();
-          if (draggingRef.current) {
-            finishDrag();
-          } else {
-            closeSwipe();
-          }
-        },
-      }),
-    []
-  );
+  // Competing native gestures: immediate horizontal swipe OR 280ms long-press drag
+  const composedGesture = useCompetingGestures(swipeGesture, dragGesture);
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const h = e.nativeEvent.layout.height;
@@ -297,22 +225,22 @@ export const SwipeableDraggableRow: React.FC<SwipeableDraggableRowProps> = ({
   };
 
   const shouldIgnorePress = () =>
-    draggingRef.current || Date.now() - lastDragEndedAtRef.current < 260;
+    draggingRef.current || Date.now() - lastGestureAtRef.current < 260;
 
   return (
     <View
       onLayout={handleLayout}
       style={[
         styles.wrapper,
-        { overflow: isDragging ? 'visible' : 'hidden' },
-        isDragging && { zIndex: 100, elevation: 12 },
+        { overflow: isThisDragging ? 'visible' : 'hidden' },
+        isThisDragging && { zIndex: 999, elevation: 16 },
       ]}
     >
-      {/* Red Delete Track behind card (clipped cleanly inside wrapper) */}
-      {canSwipe && !isDragging && (
+      {/* Red Delete Track underneath — cleanly clipped inside rounded card */}
+      {canSwipe && !anyDragging && (
         <View style={[styles.deleteTrack, { backgroundColor: theme.danger }]}>
           <Pressable
-            onPress={triggerAnimatedDelete}
+            onPress={triggerDelete}
             style={styles.deleteActionBtn}
             accessibilityLabel="Delete item"
           >
@@ -322,30 +250,34 @@ export const SwipeableDraggableRow: React.FC<SwipeableDraggableRowProps> = ({
         </View>
       )}
 
-      {/* Foreground Animated Row */}
-      <Animated.View
-        {...panResponder.panHandlers}
-        style={[
-          styles.foreground,
-          {
-            transform: [{ translateX }, { translateY }, { scale }],
-          },
-          isDragging && {
-            shadowColor: '#000',
-            shadowOpacity: 0.35,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 6 },
-          },
-        ]}
-      >
-        {swipeOpen ? (
-          <Pressable onPress={closeSwipe}>
-            {children({ isDragging, startDrag: scheduleDrag, cancelPendingDrag, shouldIgnorePress })}
-          </Pressable>
-        ) : (
-          children({ isDragging, startDrag: scheduleDrag, cancelPendingDrag, shouldIgnorePress })
-        )}
-      </Animated.View>
+      <GestureDetector gesture={composedGesture}>
+        <Animated.View
+          style={[
+            styles.foreground,
+            {
+              transform: [
+                { translateX },
+                { translateY: isThisDragging ? dragY : shiftY },
+                { scale },
+              ],
+            },
+            isThisDragging && {
+              shadowColor: '#000000',
+              shadowOpacity: 0.4,
+              shadowRadius: 14,
+              shadowOffset: { width: 0, height: 8 },
+            },
+          ]}
+        >
+          {isSwipeOpen ? (
+            <Pressable onPress={closeSwipe}>
+              {children({ isDragging: isThisDragging, shouldIgnorePress })}
+            </Pressable>
+          ) : (
+            children({ isDragging: isThisDragging, shouldIgnorePress })
+          )}
+        </Animated.View>
+      </GestureDetector>
     </View>
   );
 };
@@ -363,8 +295,6 @@ interface SwipeableDraggableListProps<T extends { id: string }> {
     index: number,
     controls: {
       isDragging: boolean;
-      startDrag: () => void;
-      cancelPendingDrag: () => void;
       shouldIgnorePress: () => boolean;
     }
   ) => React.ReactNode;
@@ -380,46 +310,100 @@ export function SwipeableDraggableList<T extends { id: string }>({
   gap = 10,
   renderItem,
 }: SwipeableDraggableListProps<T>) {
+  const { state } = useAppStore();
+  const hapticsOn = state.settings.vibrateEnabled;
+
   const heightsRef = useRef<Map<string, number>>(new Map());
+  const sessionRef = useRef<DragSession | null>(null);
+  const [dragSession, setDragSession] = useState<DragSession | null>(null);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
 
   const handleMeasureHeight = (id: string, height: number) => {
     heightsRef.current.set(id, height);
   };
 
-  const getRowHeight = (idx: number) => {
-    const item = items[idx];
-    if (!item) return 72;
-    return heightsRef.current.get(item.id) ?? 72;
+  const handleStartDrag = (id: string, index: number) => {
+    setOpenSwipeId(null);
+    const h = heightsRef.current.get(id) ?? 72;
+    const next: DragSession = {
+      id,
+      fromIndex: index,
+      hoverIndex: index,
+      itemStride: h + gap,
+    };
+    sessionRef.current = next;
+    setDragSession(next);
+    onDragStateChange(true);
   };
 
-  const handleSwap = (fromIndex: number, toIndex: number) => {
-    if (fromIndex < 0 || toIndex < 0 || fromIndex >= items.length || toIndex >= items.length) {
-      return;
+  const handleDragMove = (translationY: number) => {
+    const sess = sessionRef.current;
+    if (!sess) return;
+
+    // Compute exact slot center Y coordinates using measured row heights
+    const centers: number[] = [];
+    let cursor = 0;
+    for (let i = 0; i < items.length; i++) {
+      const h = heightsRef.current.get(items[i].id) ?? 72;
+      centers.push(cursor + h / 2);
+      cursor += h + gap;
     }
-    const next = [...items];
-    const [moved] = next.splice(fromIndex, 1);
-    next.splice(toIndex, 0, moved);
-    onReorder(next);
+
+    const draggedCenter = centers[sess.fromIndex] + translationY;
+
+    let bestIndex = sess.fromIndex;
+    let bestDist = Math.abs(draggedCenter - centers[sess.fromIndex]);
+    for (let i = 0; i < centers.length; i++) {
+      const d = Math.abs(draggedCenter - centers[i]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIndex = i;
+      }
+    }
+
+    if (bestIndex !== sess.hoverIndex) {
+      triggerLightHaptic(hapticsOn);
+      const updated: DragSession = { ...sess, hoverIndex: bestIndex };
+      sessionRef.current = updated;
+      setDragSession(updated);
+    }
+  };
+
+  const handleEndDrag = () => {
+    const sess = sessionRef.current;
+    sessionRef.current = null;
+    setDragSession(null);
+    onDragStateChange(false);
+
+    if (sess && sess.hoverIndex !== sess.fromIndex) {
+      const next = [...items];
+      const [moved] = next.splice(sess.fromIndex, 1);
+      next.splice(sess.hoverIndex, 0, moved);
+      onReorder(next);
+    }
   };
 
   return (
     <View style={{ gap }}>
       {items.map((item, idx) => (
-        <SwipeableDraggableRow
+        <NativeSwipeableDraggableRow
           key={item.id}
           id={item.id}
           index={idx}
           total={items.length}
-          getRowHeight={getRowHeight}
-          onMeasureHeight={handleMeasureHeight}
-          onSwap={handleSwap}
-          onDelete={() => onDelete(item.id)}
-          onDragStateChange={onDragStateChange}
+          dragSession={dragSession}
+          isSwipeOpen={openSwipeId === item.id}
           canSwipe={canSwipeItem ? canSwipeItem(item) : true}
           canDrag={canDragItem ? canDragItem(item) : true}
+          onMeasureHeight={handleMeasureHeight}
+          onStartDrag={handleStartDrag}
+          onDragMove={handleDragMove}
+          onEndDrag={handleEndDrag}
+          onSwipeOpenChange={setOpenSwipeId}
+          onDelete={() => onDelete(item.id)}
         >
           {(controls) => renderItem(item, idx, controls)}
-        </SwipeableDraggableRow>
+        </NativeSwipeableDraggableRow>
       ))}
     </View>
   );
@@ -443,7 +427,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   deleteActionBtn: {
-    width: 86,
+    width: 88,
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
