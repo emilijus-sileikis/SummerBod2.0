@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
@@ -70,6 +71,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         {/* Header */}
         <View style={[styles.header, { borderBottomColor: theme.border, backgroundColor: theme.bgElevated }]}>
           <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
@@ -259,6 +261,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
             />
           </View>
         )}
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );

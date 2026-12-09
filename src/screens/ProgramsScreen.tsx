@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
+  Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -12,7 +15,11 @@ import { Ionicons } from '@expo/vector-icons';
 import type { Exercise, Program, ProgramExerciseTemplate, SplitDay } from '../types';
 import { WEEKDAY_LABELS } from '../types';
 import { useAppStore } from '../store/useAppStore';
-import { uid } from '../utils/calculations';
+import {
+  findExistingExerciseTemplate,
+  parseNumericReps,
+  uid,
+} from '../utils/calculations';
 import { triggerLightHaptic, triggerMediumHaptic } from '../utils/haptics';
 import { Button, Card } from '../components/UI';
 import { NumericInput, Stepper } from '../components/NumericInput';
@@ -32,6 +39,7 @@ export const ProgramsScreen: React.FC = () => {
     duplicateProgram,
     deleteProgram,
     startWorkoutFromSplitDay,
+    setWorkoutModalOpen,
   } = useAppStore();
 
   const unit = state.settings.unit;
@@ -101,15 +109,41 @@ export const ProgramsScreen: React.FC = () => {
     });
   };
 
+  const handleStartDay = (day: SplitDay) => {
+    triggerMediumHaptic(hapticsOn);
+    if (state.activeWorkout && Platform.OS !== 'web') {
+      Alert.alert(
+        'Workout in Progress',
+        `You already have "${state.activeWorkout.name}" running. Replace it with ${day.name}?`,
+        [
+          { text: 'Resume Current', onPress: () => setWorkoutModalOpen(true) },
+          {
+            text: `Start ${day.name}`,
+            style: 'destructive',
+            onPress: () => startWorkoutFromSplitDay(selectedProgram, day),
+          },
+        ]
+      );
+      return;
+    }
+    startWorkoutFromSplitDay(selectedProgram, day);
+  };
+
   const handleAddExerciseToDay = (exercise: Exercise) => {
     if (!pickerForDayId) return;
+    const existing = findExistingExerciseTemplate(
+      exercise.id,
+      state.programs,
+      selectedProgram.id
+    );
     const tpl: ProgramExerciseTemplate = {
       id: uid('tpl'),
       exerciseId: exercise.id,
-      targetSets: 3,
-      targetReps: '8-12',
-      targetWeight: 0,
-      restSeconds: exercise.defaultRestSeconds || state.settings.defaultRestSeconds,
+      targetSets: existing ? existing.targetSets : 3,
+      targetReps: String(existing ? parseNumericReps(existing.targetReps, 12) : 12),
+      targetWeight: existing?.targetWeight,
+      restSeconds:
+        existing?.restSeconds || exercise.defaultRestSeconds || state.settings.defaultRestSeconds,
     };
     updateProgram({
       ...selectedProgram,
@@ -282,10 +316,7 @@ export const ProgramsScreen: React.FC = () => {
                   <Button
                     label="Start"
                     size="xs"
-                    onPress={() => {
-                      triggerMediumHaptic(hapticsOn);
-                      startWorkoutFromSplitDay(selectedProgram, day);
-                    }}
+                    onPress={() => handleStartDay(day)}
                   />
                   <Pressable
                     onPress={() => setExpandedDayId(isExpanded ? null : day.id)}
@@ -457,18 +488,17 @@ export const ProgramsScreen: React.FC = () => {
                               <Text style={[styles.tinyLabel, { color: theme.textDim }]}>
                                 Reps
                               </Text>
-                              <TextInput
-                                style={[
-                                  styles.repsInput,
-                                  {
-                                    backgroundColor: theme.bgCard,
-                                    borderColor: theme.border,
-                                    color: theme.text,
-                                  },
-                                ]}
-                                value={tpl.targetReps}
-                                onChangeText={(txt) =>
-                                  handleUpdateTemplate(day.id, tpl.id, { targetReps: txt })
+                              <NumericInput
+                                value={parseNumericReps(tpl.targetReps, 12)}
+                                allowDecimal={false}
+                                min={1}
+                                max={200}
+                                placeholder="12"
+                                style={{ height: 38, backgroundColor: theme.bgCard }}
+                                onChangeValue={(val) =>
+                                  handleUpdateTemplate(day.id, tpl.id, {
+                                    targetReps: String(val),
+                                  })
                                 }
                               />
                             </View>
@@ -506,10 +536,11 @@ export const ProgramsScreen: React.FC = () => {
         animationType="fade"
         onRequestClose={() => setProgMenuOpen(false)}
       >
-        <Pressable
-          style={[styles.backdrop, { backgroundColor: theme.overlay }]}
-          onPress={() => setProgMenuOpen(false)}
-        >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          <Pressable
+            style={[styles.backdrop, { backgroundColor: theme.overlay }]}
+            onPress={() => setProgMenuOpen(false)}
+          >
           <Pressable
             style={[
               styles.modalCard,
@@ -556,7 +587,8 @@ export const ProgramsScreen: React.FC = () => {
               )}
             </View>
           </Pressable>
-        </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Create New Program Modal */}
@@ -566,10 +598,11 @@ export const ProgramsScreen: React.FC = () => {
         animationType="fade"
         onRequestClose={() => setCreatingModal(false)}
       >
-        <Pressable
-          style={[styles.backdrop, { backgroundColor: theme.overlay }]}
-          onPress={() => setCreatingModal(false)}
-        >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          <Pressable
+            style={[styles.backdrop, { backgroundColor: theme.overlay }]}
+            onPress={() => setCreatingModal(false)}
+          >
           <Pressable
             style={[
               styles.modalCard,
@@ -666,7 +699,8 @@ export const ProgramsScreen: React.FC = () => {
               />
             </View>
           </Pressable>
-        </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       <ExercisePickerModal

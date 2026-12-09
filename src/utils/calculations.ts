@@ -1,4 +1,13 @@
-import type { Gender, LoggedSet, MuscleGroup, Unit, WorkoutSession, Exercise } from '../types';
+import type {
+  Gender,
+  LoggedSet,
+  MuscleGroup,
+  Program,
+  ProgramExerciseTemplate,
+  Unit,
+  WorkoutSession,
+  Exercise,
+} from '../types';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -98,19 +107,70 @@ export function toISODate(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+function parseSafeDate(isoString: string): Date {
+  // Parse YYYY-MM-DD in local timezone to avoid UTC midnight day-shift bugs
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoString);
+  if (dateOnly) {
+    return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
+  }
+  return new Date(isoString);
+}
+
 export function formatShortDate(isoString: string): string {
-  const d = new Date(isoString);
+  const d = parseSafeDate(isoString);
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 export function formatFullDate(isoString: string): string {
-  const d = new Date(isoString);
+  const d = parseSafeDate(isoString);
   return d.toLocaleDateString(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+/**
+ * Look up an exercise across existing split days (checking preferredProgramId first,
+ * then other programs) so re-adding an exercise reuses its sets, numeric reps, weight & rest.
+ */
+export function findExistingExerciseTemplate(
+  exerciseId: string,
+  programs: Program[],
+  preferredProgramId?: string
+): ProgramExerciseTemplate | null {
+  const ordered = preferredProgramId
+    ? [
+        ...programs.filter((p) => p.id === preferredProgramId),
+        ...programs.filter((p) => p.id !== preferredProgramId),
+      ]
+    : programs;
+
+  for (const prog of ordered) {
+    for (const day of prog.days) {
+      const match = day.exercises.find((e) => e.exerciseId === exerciseId);
+      if (match) return match;
+    }
+  }
+  return null;
+}
+
+/** Parse numeric reps cleanly (supports legacy range strings like "8-12" -> 12 or "10" -> 10) */
+export function parseNumericReps(raw: string | number | undefined, fallback = 12): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    // If legacy range like "8-12", prefer the upper number or first valid int
+    const parts = trimmed.match(/\d+/g);
+    if (parts && parts.length > 0) {
+      const parsed = parseInt(parts[parts.length - 1], 10);
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return fallback;
 }
 
 /** Returns Monday 00:00 of the week containing `date` */

@@ -315,8 +315,17 @@ export function SwipeableDraggableList<T extends { id: string }>({
 
   const heightsRef = useRef<Map<string, number>>(new Map());
   const sessionRef = useRef<DragSession | null>(null);
+  const itemsRef = useRef(items);
+  const onReorderRef = useRef(onReorder);
+  const hapticsRef = useRef(hapticsOn);
   const [dragSession, setDragSession] = useState<DragSession | null>(null);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    itemsRef.current = items;
+    onReorderRef.current = onReorder;
+    hapticsRef.current = hapticsOn;
+  });
 
   const handleMeasureHeight = (id: string, height: number) => {
     heightsRef.current.set(id, height);
@@ -339,12 +348,13 @@ export function SwipeableDraggableList<T extends { id: string }>({
   const handleDragMove = (translationY: number) => {
     const sess = sessionRef.current;
     if (!sess) return;
+    const currentItems = itemsRef.current;
 
     // Compute exact slot center Y coordinates using measured row heights
     const centers: number[] = [];
     let cursor = 0;
-    for (let i = 0; i < items.length; i++) {
-      const h = heightsRef.current.get(items[i].id) ?? 72;
+    for (let i = 0; i < currentItems.length; i++) {
+      const h = heightsRef.current.get(currentItems[i].id) ?? 72;
       centers.push(cursor + h / 2);
       cursor += h + gap;
     }
@@ -362,7 +372,7 @@ export function SwipeableDraggableList<T extends { id: string }>({
     }
 
     if (bestIndex !== sess.hoverIndex) {
-      triggerLightHaptic(hapticsOn);
+      triggerLightHaptic(hapticsRef.current);
       const updated: DragSession = { ...sess, hoverIndex: bestIndex };
       sessionRef.current = updated;
       setDragSession(updated);
@@ -375,11 +385,19 @@ export function SwipeableDraggableList<T extends { id: string }>({
     setDragSession(null);
     onDragStateChange(false);
 
-    if (sess && sess.hoverIndex !== sess.fromIndex) {
-      const next = [...items];
+    const currentItems = itemsRef.current;
+    if (
+      sess &&
+      sess.hoverIndex !== sess.fromIndex &&
+      sess.fromIndex >= 0 &&
+      sess.fromIndex < currentItems.length &&
+      sess.hoverIndex >= 0 &&
+      sess.hoverIndex < currentItems.length
+    ) {
+      const next = [...currentItems];
       const [moved] = next.splice(sess.fromIndex, 1);
       next.splice(sess.hoverIndex, 0, moved);
-      onReorder(next);
+      onReorderRef.current(next);
     }
   };
 

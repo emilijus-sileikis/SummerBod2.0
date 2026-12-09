@@ -12,16 +12,19 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type { Exercise, LoggedExercise, SetType } from '../types';
 import { useAppStore } from '../store/useAppStore';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import {
   calcCompletedWorkingSets,
   calcWorkoutVolume,
+  findExistingExerciseTemplate,
   formatDuration,
   formatVolume,
   getLastExerciseSets,
+  parseNumericReps,
   uid,
 } from '../utils/calculations';
 import {
@@ -70,6 +73,9 @@ export const ActiveWorkoutModal: React.FC = () => {
   const [finishNotes, setFinishNotes] = useState('');
   const [syncTemplate, setSyncTemplate] = useState(false);
   const [menuExId, setMenuExId] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardOpen = keyboardHeight > 0;
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -116,17 +122,38 @@ export const ActiveWorkoutModal: React.FC = () => {
   const menuExerciseInfo = menuExercise ? exerciseMap.get(menuExercise.exerciseId) : null;
 
   const handleAddExercise = (exercise: Exercise) => {
+    const existingTpl = findExistingExerciseTemplate(
+      exercise.id,
+      state.programs,
+      workout.programId || state.activeProgramId
+    );
     const lastSets = getLastExerciseSets(exercise.id, state.workouts);
     const seed = lastSets[0];
+
+    const setCount = existingTpl ? Math.max(1, existingTpl.targetSets) : 3;
+    const defaultReps = existingTpl
+      ? parseNumericReps(existingTpl.targetReps, 12)
+      : seed
+      ? seed.reps
+      : 12;
+    const defaultWeight =
+      existingTpl?.targetWeight && existingTpl.targetWeight > 0
+        ? existingTpl.targetWeight
+        : seed
+        ? seed.weight
+        : 0;
+    const defaultRest =
+      existingTpl?.restSeconds || exercise.defaultRestSeconds || state.settings.defaultRestSeconds;
+
     const newLogged: LoggedExercise = {
       id: uid('le'),
       exerciseId: exercise.id,
-      restSeconds: exercise.defaultRestSeconds || state.settings.defaultRestSeconds,
-      sets: Array.from({ length: 3 }, () => ({
+      restSeconds: defaultRest,
+      sets: Array.from({ length: setCount }, () => ({
         id: uid('set'),
         type: 'normal' as SetType,
-        weight: seed ? seed.weight : 0,
-        reps: seed ? seed.reps : 10,
+        weight: defaultWeight,
+        reps: defaultReps,
         completed: false,
       })),
     };
@@ -151,7 +178,7 @@ export const ActiveWorkoutModal: React.FC = () => {
               id: uid('set'),
               type: 'normal',
               weight: last ? last.weight : 0,
-              reps: last ? last.reps : 10,
+              reps: last ? last.reps : 12,
               completed: false,
             },
           ],
@@ -313,14 +340,17 @@ export const ActiveWorkoutModal: React.FC = () => {
           </View>
         </View>
 
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
             contentContainerStyle={[
               styles.scrollBody,
-              { paddingBottom: restTimer.active ? 150 : 60 },
+              {
+                paddingBottom: keyboardOpen
+                  ? keyboardHeight + 56
+                  : restTimer.active
+                  ? 150 + insets.bottom
+                  : 60 + insets.bottom,
+              },
             ]}
             keyboardShouldPersistTaps="handled"
           >
@@ -557,9 +587,17 @@ export const ActiveWorkoutModal: React.FC = () => {
           </ScrollView>
         </KeyboardAvoidingView>
 
-        {/* Floating Rest Timer Bar */}
-        {restTimer.active && (
-          <View style={[styles.restBar, { backgroundColor: theme.accent }]}>
+        {/* Floating Rest Timer Bar — clears Android 3-button / gesture nav bar cleanly */}
+        {restTimer.active && !keyboardOpen && (
+          <View
+            style={[
+              styles.restBar,
+              {
+                backgroundColor: theme.accent,
+                bottom: Math.max(insets.bottom, 16) + 14,
+              },
+            ]}
+          >
             <View style={styles.restTopRow}>
               <View style={styles.restLeft}>
                 <Text style={[styles.restCountdown, { color: theme.accentFg }]}>
@@ -619,10 +657,11 @@ export const ActiveWorkoutModal: React.FC = () => {
           animationType="fade"
           onRequestClose={() => setMenuExId(null)}
         >
-          <Pressable
-            style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}
-            onPress={() => setMenuExId(null)}
-          >
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+            <Pressable
+              style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}
+              onPress={() => setMenuExId(null)}
+            >
             {menuExercise && (
               <Pressable
                 style={[
@@ -759,7 +798,8 @@ export const ActiveWorkoutModal: React.FC = () => {
                 </View>
               </Pressable>
             )}
-          </Pressable>
+            </Pressable>
+          </KeyboardAvoidingView>
         </Modal>
 
         <ExercisePickerModal
@@ -781,10 +821,11 @@ export const ActiveWorkoutModal: React.FC = () => {
           animationType="fade"
           onRequestClose={() => setFinishModalOpen(false)}
         >
-          <Pressable
-            style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}
-            onPress={() => setFinishModalOpen(false)}
-          >
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+            <Pressable
+              style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}
+              onPress={() => setFinishModalOpen(false)}
+            >
             <Pressable
               style={[
                 styles.modalCard,
@@ -869,7 +910,8 @@ export const ActiveWorkoutModal: React.FC = () => {
                 />
               </View>
             </Pressable>
-          </Pressable>
+            </Pressable>
+          </KeyboardAvoidingView>
         </Modal>
       </SafeAreaView>
     </Modal>

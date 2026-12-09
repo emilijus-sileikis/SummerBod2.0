@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -9,9 +11,14 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import type { NavTab } from './src/types';
 import { AppProvider, useAppStore } from './src/store/useAppStore';
+import { useKeyboardHeight } from './src/hooks/useKeyboardHeight';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ProgramsScreen } from './src/screens/ProgramsScreen';
 import { ProgressScreen } from './src/screens/ProgressScreen';
@@ -46,6 +53,9 @@ const MobileShell: React.FC = () => {
 
   const [tab, setTab] = useState<NavTab>('home');
   const [minimizedElapsed, setMinimizedElapsed] = useState(0);
+  const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardOpen = keyboardHeight > 0;
 
   useEffect(() => {
     if (!state.activeWorkout) return;
@@ -77,20 +87,29 @@ const MobileShell: React.FC = () => {
     >
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
 
-      {/* Active Screen — starts clean at the top with zero redundant chrome */}
-      <View style={styles.content}>
+      {/* Active Screen — deterministic keyboard clearance on Android edge-to-edge & iOS */}
+      <KeyboardAvoidingView
+        style={[
+          styles.content,
+          Platform.OS === 'android' && keyboardOpen && { paddingBottom: keyboardHeight },
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         {tab === 'home' && <HomeScreen onNavigate={setTab} />}
         {tab === 'programs' && <ProgramsScreen />}
         {tab === 'progress' && <ProgressScreen />}
         {tab === 'history' && <HistoryScreen />}
         {tab === 'settings' && <SettingsScreen />}
-      </View>
+      </KeyboardAvoidingView>
 
-      {/* Minimized Active Workout Banner */}
-      {state.activeWorkout && !workoutModalOpen && (
+      {/* Minimized Active Workout Banner (positioned cleanly above tab bar + Android nav buttons) */}
+      {state.activeWorkout && !workoutModalOpen && !keyboardOpen && (
         <Pressable
           onPress={() => setWorkoutModalOpen(true)}
-          style={[styles.resumePill, { backgroundColor: theme.accent }]}
+          style={[
+            styles.resumePill,
+            { backgroundColor: theme.accent, bottom: 74 + insets.bottom },
+          ]}
         >
           <View style={{ flex: 1 }}>
             <Text style={[styles.resumeTitle, { color: theme.accentFg }]} numberOfLines={1}>
@@ -110,48 +129,50 @@ const MobileShell: React.FC = () => {
         </Pressable>
       )}
 
-      {/* Clean Minimal Bottom Tab Bar */}
-      <SafeAreaView
-        edges={['bottom']}
-        style={[
-          styles.tabBarWrap,
-          { backgroundColor: theme.bgElevated, borderTopColor: theme.border },
-        ]}
-      >
-        <View style={styles.tabBar}>
-          {TABS.map((item) => {
-            const active = tab === item.id;
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => {
-                  triggerLightHaptic(state.settings.vibrateEnabled);
-                  setTab(item.id);
-                }}
-                style={styles.tabBtn}
-                accessibilityLabel={item.label}
-              >
-                <Ionicons
-                  name={active ? item.activeIcon : item.icon}
-                  size={22}
-                  color={active ? theme.text : theme.textDim}
-                />
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    {
-                      color: active ? theme.text : theme.textDim,
-                      fontWeight: active ? '700' : '500',
-                    },
-                  ]}
+      {/* Clean Minimal Bottom Tab Bar (hidden while typing so keyboard never clashes with nav) */}
+      {!keyboardOpen && (
+        <SafeAreaView
+          edges={['bottom']}
+          style={[
+            styles.tabBarWrap,
+            { backgroundColor: theme.bgElevated, borderTopColor: theme.border },
+          ]}
+        >
+          <View style={styles.tabBar}>
+            {TABS.map((item) => {
+              const active = tab === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => {
+                    triggerLightHaptic(state.settings.vibrateEnabled);
+                    setTab(item.id);
+                  }}
+                  style={styles.tabBtn}
+                  accessibilityLabel={item.label}
                 >
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </SafeAreaView>
+                  <Ionicons
+                    name={active ? item.activeIcon : item.icon}
+                    size={22}
+                    color={active ? theme.text : theme.textDim}
+                  />
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      {
+                        color: active ? theme.text : theme.textDim,
+                        fontWeight: active ? '700' : '500',
+                      },
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </SafeAreaView>
+      )}
 
       <ActiveWorkoutModal />
     </SafeAreaView>

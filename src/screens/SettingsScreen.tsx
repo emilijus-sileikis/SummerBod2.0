@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
@@ -348,6 +349,7 @@ export const SettingsScreen: React.FC = () => {
         animationType="fade"
         onRequestClose={() => setImportModalOpen(false)}
       >
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <Pressable
           style={[styles.backdrop, { backgroundColor: theme.overlay }]}
           onPress={() => setImportModalOpen(false)}
@@ -394,6 +396,7 @@ export const SettingsScreen: React.FC = () => {
             </View>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
       {/* Reset Confirmation Modal (works cleanly on Android, iOS & Web) */}
       <Modal

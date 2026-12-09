@@ -30,6 +30,7 @@ import {
   detectPRTypes,
   getExerciseRecords,
   getLastExerciseSets,
+  parseNumericReps,
   toISODate,
   uid,
 } from '../utils/calculations';
@@ -359,7 +360,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (program: Program, day: SplitDay) => {
       const loggedExercises: LoggedExercise[] = day.exercises.map((tpl) => {
         const lastSets = getLastExerciseSets(tpl.exerciseId, state.workouts);
-        const defaultReps = parseInt(tpl.targetReps, 10) || 10;
+        const templateReps = parseNumericReps(tpl.targetReps, 12);
         const setCount = Math.max(1, tpl.targetSets);
         const sets: LoggedSet[] = Array.from({ length: setCount }, (_, idx) => {
           const prevSet = lastSets[idx] || lastSets[lastSets.length - 1];
@@ -373,7 +374,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             id: uid('set'),
             type: 'normal',
             weight: seededWeight,
-            reps: prevSet ? prevSet.reps : defaultReps,
+            reps: templateReps,
             completed: false,
           };
         });
@@ -531,7 +532,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                       id: uid('tpl'),
                       exerciseId: le.exerciseId,
                       targetSets: Math.max(1, workingSets.length || le.sets.length),
-                      targetReps: String(sampleSet?.reps || 10),
+                      targetReps: String(sampleSet?.reps || 12),
                       targetWeight: sampleSet && sampleSet.weight > 0 ? sampleSet.weight : undefined,
                       restSeconds: le.restSeconds,
                       note: le.note,
